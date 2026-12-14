@@ -1,0 +1,82 @@
+# Copy this file to .github/workflows/queryscope-log-on-merge.yml in your site repo.
+#
+# Required repository secrets:
+#   QUERYSCOPE_API_KEY  - Scoped API key (write scope) from https://queryscope.dev/developers
+#   QUERYSCOPE_SITE_ID  - Your site ULID from GET /v2/sites
+#
+# How to trigger:
+#   Add these lines anywhere in a PR description before merging to main:
+#     queryscope-url: https://yourdomain.com/path
+#     queryscope-type: title
+#     queryscope-summary: Short description of the SEO change
+#
+# Valid queryscope-type values: title, copy, schema, internal_links, new_page, technical, custom
+
+name: Log SEO Change to QueryScope
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+jobs:
+  log-change:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Parse PR body and log change
+        env:
+          QUERYSCOPE_API_KEY: ${{ secrets.QUERYSCOPE_API_KEY }}
+          QUERYSCOPE_SITE_ID: ${{ secrets.QUERYSCOPE_SITE_ID }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          node -e '
+            const body = process.env.PR_BODY || "";
+            const match = (key) => {
+              const m = body.match(new RegExp(`^${key}:\\s*(.+)$`, "im"));
+              return m ? m[1].trim() : "";
+            };
+
+            const pageUrl = match("queryscope-url");
+            if (!pageUrl) {
+              console.log("No queryscope-url line in PR body; skipping.");
+              process.exit(0);
+            }
+
+            const validTypes = new Set(["title", "copy", "schema", "internal_links", "new_page", "technical", "custom"]);
+            const rawType = match("queryscope-type") || "copy";
+            const changeType = validTypes.has(rawType) ? rawType : "custom";
+            const summary = (match("queryscope-summary") || process.env.PR_TITLE || "Merged SEO PR").slice(0, 500);
+
+            const payload = {
+              page_url: pageUrl,
+              change_type: changeType,
+              summary,
+              auto_ping_indexnow: true,
+              metadata: {
+                pr_number: Number(process.env.PR_NUMBER),
+                commit_sha: process.env.MERGE_SHA,
+              },
+            };
+
+            (async () => {
+              const res = await fetch(`https://api.queryscope.dev/v2/sites/${encodeURIComponent(process.env.QUERYSCOPE_SITE_ID)}/changes`, {
+                method: "POST",
+                headers: {
+                  "Authorization": `Bearer ${process.env.QUERYSCOPE_API_KEY}`,
+                  "Content-Type": "application/json",
+                  "Idempotency-Key": `gh-pr-${process.env.PR_NUMBER}-${process.env.MERGE_SHA}`,
+                },
+                body: JSON.stringify(payload),
+              });
+              const text = await res.text();
+              if (!res.ok) {
+                console.error(`QueryScope API error (${res.status}):`, text);
+                process.exit(1);
+              }
+              console.log("Logged SEO change to QueryScope:", text);
+            })();
+          '

@@ -1,0 +1,101 @@
+---
+name: queryscope-seo-loop
+description: Run a complete, lock-safe SEO improvement loop using QueryScope. Pulls the site brief, skips locked URLs under active measurement, inspects a target page dossier, proposes or applies one focused edit, and logs the change with an ex-ante prediction so QueryScope tracks recrawl and causal DiD lift. Use when the user asks to run an SEO loop, find and fix SEO anomalies, optimize pages with QueryScope, or check what SEO work to ship next.
+---
+
+# QueryScope SEO Loop
+
+Run one disciplined SEO experiment cycle backed by QueryScope's search warehouse, settling locks, and recrawl-gated causal scoreboard.
+
+## Prerequisites
+
+- Either the QueryScope MCP server (`https://mcp.queryscope.dev/mcp`) is connected, OR `QUERYSCOPE_API_KEY` (`qs_live_...`) is set in the environment for REST calls to `https://api.queryscope.dev`.
+- If neither is configured, stop and tell the user to run:
+  ```bash
+  claude mcp add --transport http queryscope https://mcp.queryscope.dev/mcp --header "Authorization: Bearer qs_live_YOUR_KEY"
+  ```
+  Keys are created at `https://queryscope.dev/developers`.
+
+## Hard Rules
+
+1. **One change per unlocked URL.** Never edit a URL that has an active settling lock (`waiting_crawl` or `settling`) unless the user explicitly tells you to break the lock. If an unrelated edit lands on a locked URL, record it with `outside_edit` instead of logging a competing experiment.
+2. **Page-level for volume, query-level for intent.** Use `overview` and `pages` for clicks, impressions, and deltas. Never sum `queries` rows into site or page totals (Google Search Console drops rare queries for privacy).
+3. **Stop at the click.** Reason about indexation, impressions, CTR, position, clicks, and AI citations. Never claim an SEO edit will lift signups or revenue.
+4. **Always send an `Idempotency-Key`** on mutating calls (`changes` log, `indexing` inspect/ping, `serp/read`, `ai-citations/probe`) so retries never duplicate records or burn BYOK credits.
+
+## Step 1: Resolve the Site and Pull the Daily Brief
+
+1. List connected sites and pick the matching `site_id`:
+   - MCP: `sites(action="list")`
+   - REST: `GET /v2/sites`
+2. Pull the one-call brief:
+   - MCP: `search_data(site_id=SITE_ID, view="brief", window_days=28, limit=25)`
+   - REST: `GET /v2/sites/{SITE_ID}/brief?window_days=28&limit=25`
+
+From the brief, note:
+- **Google ranking update phase & data anomalies:** If a major Google core update is actively rolling out or a GSC logging anomaly overlaps the window, flag it before making high-risk edits.
+- **Active locks:** Every URL currently in `waiting_crawl` or `settling`. Exclude these from candidate selection.
+- **Placebo false-positive rate (FPR):** Note the site's calibrated noise floor.
+- **Candidate signals:** `decaying_pages`, `ctr_outliers`, `cannibalization`, `lost_queries`, `indexing` issues, and uncited `ai_prompts`.
+
+## Step 2: Select One High-Signal Unlocked URL
+
+Pick the single highest-impact **unlocked** URL (or present the top 3 candidates and let the user pick if they did not specify one):
+- Favor pages with meaningful volume (>= 100 impressions in the 28-day window; thinner pages often settle `unreadable`).
+- Verify the lock directly before touching the page:
+  - MCP: `sites(action="locks", site_id=SITE_ID, page_url=TARGET_URL)`
+  - REST: `GET /v2/sites/{SITE_ID}/locks?page_url={TARGET_URL}`
+
+## Step 3: Pull the Page Dossier
+
+Before reading code or drafting any edit, fetch the full dossier for the chosen URL:
+- MCP: `search_data(site_id=SITE_ID, view="page_dossier", url=TARGET_URL)`
+- REST: `GET /v2/sites/{SITE_ID}/page-dossier?url={TARGET_URL}`
+
+Inspect:
+- 28-day vs 90-day clicks, impressions, CTR, and position trend
+- Top queries (alignment and intent)
+- URL inspection state (`verdict`, `coverage_state`, `canonical_mismatch`, `rich_result_issues`)
+- Recent changes and past verdicts on this URL (do not repeat a change that already failed)
+- Stored SERP snapshots and AI citations (if BYOK providers are configured)
+
+Optional: if you need live SERP/AIO context and the workspace has BYOK DataForSEO configured, check stored history first (`external_search(action="serp_history", ...)`) before spending a live call (`external_search(action="serp_read", ...)`). If BYOK is not configured, follow the `recovery_hint` and skip it cleanly.
+
+## Step 4: Inspect the Live Page / Source and Make One Focused Edit
+
+- Read the actual source file (in the repo) or live page (in the CMS) for `TARGET_URL`.
+- Pick **one clear change type**: `title`, `copy`, `schema`, `internal_links`, `new_page`, `technical`, or `custom`.
+- Avoid bundling unrelated edits on the same URL so the causal reading stays clean.
+- Show the exact diff and rationale, and get user confirmation before deploying or publishing (unless the user explicitly asked for autonomous execution).
+
+## Step 5: Log the Change to Start the Recrawl Clock and Settling Lock
+
+Right after the change is live (or merged to production), log it in QueryScope:
+- MCP:
+  ```json
+  changes(
+    site_id=SITE_ID,
+    action="log",
+    page_url=TARGET_URL,
+    change_type="title",
+    summary="Rewrite title and H1 to match top non-brand query intent",
+    target_queries=["query one", "query two"],
+    prediction={ "direction": "improved", "probability": 0.65 },
+    auto_ping_indexnow=true,
+    idempotency_key="seo-loop-YYYYMMDD-<slug>"
+  )
+  ```
+- REST: `POST /v2/sites/{SITE_ID}/changes` with header `Idempotency-Key: seo-loop-YYYYMMDD-<slug>`.
+
+Notes:
+- Keep `prediction.probability` honest and calibrated (0.50 to 0.75 for typical SEO edits; QueryScope scores predictions with Brier score).
+- `auto_ping_indexnow: true` pings IndexNow automatically if the site has `indexnow_key` configured.
+- QueryScope starts the measurement clock on `seen_on` (when Google's `last_crawl_time` moves past `changed_at`), not the commit timestamp.
+
+## Output Format
+
+End with a compact summary:
+- **Target URL & signal:** what the brief/dossier showed (exact numbers)
+- **Edit shipped:** what changed and where
+- **Change ID & lock:** returned `change_id`, `status` (`waiting_crawl`), `horizon_days`, and your logged `prediction`
+- **Next step:** tell the user when to run `queryscope-verdict-review` (or note that a `change.settled` webhook / `/v2/events` entry will fire once the window closes)

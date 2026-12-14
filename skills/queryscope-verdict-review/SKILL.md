@@ -1,0 +1,60 @@
+---
+name: queryscope-verdict-review
+description: Review settled and in-flight SEO experiments in QueryScope, read recrawl-gated Difference-in-Differences (DiD) verdicts against placebo false-positive rates, close ready changes, and summarize what actually moved clicks. Use when the user asks how their SEO changes performed, wants to review verdicts, or asks what settled in QueryScope.
+---
+
+# QueryScope Verdict Review
+
+Read the causal scoreboard honestly, close settled experiments, and turn real outcomes into the next iteration.
+
+## Step 1: Pull Ready and Open Changes + Placebo Calibration
+
+1. Resolve `site_id`:
+   - MCP: `sites(action="list")`
+   - REST: `GET /v2/sites`
+2. List ready changes (settled and awaiting review):
+   - MCP: `changes(site_id=SITE_ID, action="list", status="ready", limit=50)`
+   - REST: `GET /v2/sites/{SITE_ID}/changes?status=ready&limit=50`
+3. Also list currently active changes (`waiting_crawl` and `settling`) to check for stalled recrawls:
+   - MCP: `changes(site_id=SITE_ID, action="list", status="waiting_crawl")` and `status="settling"`
+4. Check the site's empirical false-positive rate:
+   - MCP: `changes(site_id=SITE_ID, action="placebo")`
+   - REST: `GET /v2/sites/{SITE_ID}/placebo`
+
+## Step 2: Inspect Full DiD Verdicts for Each Ready Change
+
+For each change in `status="ready"`:
+- MCP: `changes(site_id=SITE_ID, action="get", change_id=CHANGE_ID)`
+- REST: `GET /v2/sites/{SITE_ID}/changes/{CHANGE_ID}`
+
+Read every field carefully:
+- `verdict` and `confidence` (note: `unreadable` means the signal was below the site's noise floor or volume was too thin to call; treat it honestly as inconclusive, never spin it as a win)
+- `seen_on` vs `changed_at` (how long Google took to recrawl)
+- Rest-of-site click DiD control and rank-band control figures
+- `outside_edits` (whether unrelated edits contaminated the window)
+- `prediction` and `brier_score` (how calibrated the ex-ante forecast was)
+- Compare any claimed positive verdict against the site's `placebo` false-positive rate.
+
+## Step 3: Close Reviewed Changes (With User Confirmation)
+
+When the user approves closing a `ready` change (freezes the verdict snapshot and clears the review queue):
+- MCP: `changes(site_id=SITE_ID, action="update", change_id=CHANGE_ID, update_action="close", note="Reviewed verdict")`
+- REST: `PATCH /v2/sites/{SITE_ID}/changes/{CHANGE_ID}` with `{"action": "close", "note": "Reviewed verdict"}`
+
+If an open change in `waiting_crawl` was reverted or deployed in error, use `update_action="cancel"`.
+
+## Step 4: Check Recent Unread Events (Optional)
+
+If the workflow does not use a webhook receiver, poll `/v2/events` for `change.settled`, `page.deindexed`, `site.volatility_alert`, or `ai.citation_lost`:
+- MCP: `webhooks(action="events", site_id=SITE_ID, events=["change.settled", "page.deindexed", "site.volatility_alert"])`
+- REST: `GET /v2/events?site_id={SITE_ID}&type=change.settled,page.deindexed,site.volatility_alert`
+
+## Output Format
+
+Present a concise scoreboard table:
+- `page_url` | `change_type` | `seen_on` | `verdict` | `DiD delta` | `outside_edits` | `brier_score`
+
+Follow with:
+1. **Noise check:** site placebo FPR and whether any Google ranking update overlapped the window.
+2. **What to keep, revert, or leave alone:** concrete next call per page (for `unreadable`, say "too thin to call" rather than guessing).
+3. **Stalled recrawls:** any `waiting_crawl` changes waiting > 14 days (offer to run `indexing(action="inspect")` or `indexing(action="ping")`).

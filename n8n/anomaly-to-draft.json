@@ -1,0 +1,173 @@
+{
+  "name": "QueryScope: Lock-Safe Anomaly to Draft Fix",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "qs-loop-schedule",
+      "name": "Mondays at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.queryscope.dev/v2/sites/{{ $env.QUERYSCOPE_SITE_ID }}/brief?window_days=28&limit=15",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.QUERYSCOPE_API_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "qs-loop-brief",
+      "name": "Fetch Brief",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const brief = $input.first().json.data ?? {};\nconst lockedUrls = new Set((brief.active_locks ?? []).map((l) => l.page_url));\nconst candidates = [\n  ...(brief.anomalies?.ctr_outliers ?? []),\n  ...(brief.anomalies?.decaying_pages ?? []),\n];\n\nconst picked = candidates.find((c) => {\n  const url = c.page_url ?? c.url;\n  return url && !lockedUrls.has(url);\n});\n\nif (!picked) {\n  return [];\n}\n\nreturn [{ json: { target_url: picked.page_url ?? picked.url, signal: picked } }];"
+      },
+      "id": "qs-loop-pick",
+      "name": "Pick First Unlocked Anomaly",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.queryscope.dev/v2/sites/{{ $env.QUERYSCOPE_SITE_ID }}/page-dossier?url={{ encodeURIComponent($json.target_url) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.QUERYSCOPE_API_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "qs-loop-dossier",
+      "name": "Fetch Page Dossier",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENAI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'system', content: 'You are a technical SEO engineer. Propose ONE focused change (title, copy, schema, internal_links, or technical) based on this QueryScope page dossier. Output JSON with keys: change_type, summary, target_queries, proposed_edit, prediction_probability (0.5-0.75).' }, { role: 'user', content: JSON.stringify($json.data).slice(0, 12000) }], response_format: { type: 'json_object' } }) }}",
+        "options": {}
+      },
+      "id": "qs-loop-llm",
+      "name": "Draft One Focused Fix (BYOK LLM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: '*QueryScope Weekly SEO Draft*\\nURL: ' + $('Pick First Unlocked Anomaly').first().json.target_url + '\\n```' + ($json.choices?.[0]?.message?.content ?? '') + '```\\nAfter shipping this edit, log it to POST /v2/sites/' + $env.QUERYSCOPE_SITE_ID + '/changes to start the recrawl clock and settling lock.' }) }}",
+        "options": {}
+      },
+      "id": "qs-loop-notify",
+      "name": "Send Draft for Approval",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 0]
+    }
+  ],
+  "connections": {
+    "Mondays at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Fetch Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Brief": {
+      "main": [
+        [
+          {
+            "node": "Pick First Unlocked Anomaly",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick First Unlocked Anomaly": {
+      "main": [
+        [
+          {
+            "node": "Fetch Page Dossier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Page Dossier": {
+      "main": [
+        [
+          {
+            "node": "Draft One Focused Fix (BYOK LLM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft One Focused Fix (BYOK LLM)": {
+      "main": [
+        [
+          {
+            "node": "Send Draft for Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

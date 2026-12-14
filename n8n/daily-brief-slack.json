@@ -1,0 +1,106 @@
+{
+  "name": "QueryScope: Daily Brief to Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "qs-brief-schedule",
+      "name": "Weekdays at 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.queryscope.dev/v2/sites/{{ $env.QUERYSCOPE_SITE_ID }}/brief?window_days=28&limit=10",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.QUERYSCOPE_API_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "qs-brief-fetch",
+      "name": "Fetch QueryScope Brief",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const brief = $input.first().json.data ?? {};\nconst totals = brief.overview?.totals ?? {};\nconst locks = brief.active_locks ?? [];\nconst anomalies = brief.anomalies ?? {};\nconst decaying = (anomalies.decaying_pages ?? []).slice(0, 3);\nconst ctr = (anomalies.ctr_outliers ?? []).slice(0, 3);\nconst indexingIssues = (brief.indexing_issues ?? []).slice(0, 3);\n\nconst lines = [\n  '*QueryScope Daily Brief (28d)*',\n  `Clicks: ${totals.clicks ?? 'n/a'} | Impressions: ${totals.impressions ?? 'n/a'} | Active locks: ${locks.length}`,\n];\n\nif (decaying.length) {\n  lines.push('', '*Top decaying pages:*');\n  for (const p of decaying) lines.push(`- ${p.page_url ?? p.url}`);\n}\nif (ctr.length) {\n  lines.push('', '*CTR outliers:*');\n  for (const p of ctr) lines.push(`- ${p.page_url ?? p.url}`);\n}\nif (indexingIssues.length) {\n  lines.push('', '*Indexing issues:*');\n  for (const p of indexingIssues) lines.push(`- ${p.page_url ?? p.url} (${p.coverage_state ?? p.verdict ?? 'issue'})`);\n}\n\nreturn [{ json: { text: lines.join('\\n') } }];"
+      },
+      "id": "qs-brief-format",
+      "name": "Format Slack Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text }) }}",
+        "options": {}
+      },
+      "id": "qs-brief-slack",
+      "name": "Post to Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 0]
+    }
+  ],
+  "connections": {
+    "Weekdays at 07:00": {
+      "main": [
+        [
+          {
+            "node": "Fetch QueryScope Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch QueryScope Brief": {
+      "main": [
+        [
+          {
+            "node": "Format Slack Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Slack Summary": {
+      "main": [
+        [
+          {
+            "node": "Post to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
