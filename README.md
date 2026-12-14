@@ -6,12 +6,13 @@ QueryScope handles the layer below your workflow: archived Google Search Console
 
 ## 1. Agent Skills (Claude Code, Cursor, Codex, Windsurf, Copilot, Gemini CLI)
 
-Install the three `SKILL.md` workflows using the open Agent Skills standard:
+Install the four `SKILL.md` workflows using the open Agent Skills standard:
 
 ```bash
-# 1. Connect the QueryScope MCP server (Claude Code example)
-claude mcp add --transport http queryscope https://mcp.queryscope.dev/mcp \
-  --header "Authorization: Bearer qs_live_YOUR_KEY"
+# 1. Connect the QueryScope MCP server (interactive OAuth 2.1)
+claude mcp add --transport http queryscope https://mcp.queryscope.dev/mcp
+
+# (Or headless Bearer key for CI/agents: add --header "Authorization: Bearer qs_live_YOUR_KEY")
 
 # 2. Install the skills into your agent
 npx skills add queryscope/workflows
@@ -21,8 +22,9 @@ npx skills add queryscope/workflows
 
 Included skills:
 - `skills/queryscope-seo-loop/`: pulls `/brief`, skips locked URLs, reads `/page-dossier`, applies one focused edit, and logs `POST /changes` with an ex-ante prediction and `Idempotency-Key`.
+- `skills/queryscope-split-test/`: runs `dry_run=true` preflight MDE and outlier-skew checks, locks up to 250 `variant_urls` + 250 `control_urls` (holdouts) atomically via `POST /experiments`, and reads pooled cohort DiD verdicts with URL-level permutation p-values (for high-volume templates >= 50 URLs and >= 2,000 clicks/28d).
 - `skills/queryscope-page-audit/`: deep-dives one URL using `/page-dossier`, URL inspection, cannibalization check, and optional BYOK SERP history.
-- `skills/queryscope-verdict-review/`: reads settled DiD verdicts, compares against the site's weekly placebo false-positive rate, and closes reviewed changes.
+- `skills/queryscope-verdict-review/`: reads settled single-URL and multi-URL experiment DiD verdicts, compares against the site's weekly placebo false-positive rate, and closes reviewed changes/experiments.
 
 ## 2. n8n Templates
 

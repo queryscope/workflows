@@ -291,3 +291,50 @@ test('verdict-webhook-report includes reason for unreadable Core Update verdicts
   assert.equal(out.length, 1);
   assert.match(out[0].json.text, /\*unreadable\* \[google_core_update_overlap\]/);
 });
+
+test('verdict-webhook-report formats experiment.settled cohort verdicts with DiD lift and permutation p-value', () => {
+  const wf = loadN8nWorkflow('n8n/verdict-webhook-report.json');
+  const rawSecret = crypto.randomBytes(24).toString('base64');
+  const nowSec = Math.floor(Date.now() / 1000);
+  const bodyObj = {
+    id: 'msg_01expsettled',
+    type: 'experiment.settled',
+    domain: 'shop.example.com',
+    data: {
+      experiment_id: '01m9exp123',
+      name: 'PDP title keyword prefix test',
+      verdict: 'improved',
+      brier_score: 0.09,
+      figures: {
+        did_lift_pct: 18.4,
+        permutation_p_value: 0.012,
+      },
+    },
+  };
+  const rawBody = JSON.stringify(bodyObj);
+  const sig = crypto
+    .createHmac('sha256', Buffer.from(rawSecret, 'base64'))
+    .update(`msg_01expsettled.${nowSec}.${rawBody}`)
+    .digest('base64');
+
+  const out = runN8nCodeNode(wf, 'qs-wh-verify', {
+    inputItem: {
+      json: {
+        headers: {
+          'webhook-id': 'msg_01expsettled',
+          'webhook-timestamp': String(nowSec),
+          'webhook-signature': `v1,${sig}`,
+        },
+        body: bodyObj,
+      },
+      binary: { data: { data: Buffer.from(rawBody).toString('base64') } },
+    },
+    env: { QUERYSCOPE_WEBHOOK_SECRET: `whsec_${rawSecret}` },
+    staticData: {},
+  });
+  assert.equal(out.length, 1);
+  assert.match(out[0].json.text, /PDP title keyword prefix test/);
+  assert.match(out[0].json.text, /\+18\.4%/);
+  assert.match(out[0].json.text, /p=0\.0120/);
+  assert.match(out[0].json.text, /Ready to promote to control/);
+});

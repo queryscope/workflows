@@ -12,7 +12,11 @@ Run one disciplined SEO experiment cycle backed by QueryScope's search warehouse
 - Either the QueryScope MCP server (`https://mcp.queryscope.dev/mcp`) is connected, OR `QUERYSCOPE_API_KEY` (`qs_live_...`) is set in the environment for REST calls to `https://api.queryscope.dev`.
 - If neither is configured, stop and tell the user to run:
   ```bash
-  claude mcp add --transport http queryscope https://mcp.queryscope.dev/mcp --header "Authorization: Bearer qs_live_YOUR_KEY"
+  # Interactive OAuth 2.1 (recommended for local IDEs)
+  claude mcp add --transport http queryscope https://mcp.queryscope.dev/mcp
+
+  # Or headless Bearer key for CI/agents:
+  # claude mcp add --transport http queryscope https://mcp.queryscope.dev/mcp --header "Authorization: Bearer qs_live_YOUR_KEY"
   ```
   Keys are created at `https://queryscope.dev/developers`.
 
