@@ -36,7 +36,8 @@ Import any `.json` file from `n8n/` directly into your n8n canvas and set the en
 
 ## 3. GitHub Actions
 
-Copy `github-actions/log-seo-change-on-merge.yml` to `.github/workflows/queryscope-log-on-merge.yml` in your site repository and set `QUERYSCOPE_API_KEY` and `QUERYSCOPE_SITE_ID` in GitHub Secrets.
+- `github-actions/check-seo-locks-on-pr.yml`: PR-time lock guard. Checks `queryscope-url:` lines against `GET /v2/sites/{site}/locks` before merge so edits do not accidentally contaminate running experiments (override with `queryscope-outside-edit: true`).
+- `github-actions/log-seo-change-on-merge.yml`: Copy to `.github/workflows/queryscope-log-on-merge.yml` in your site repository and set `QUERYSCOPE_API_KEY` and `QUERYSCOPE_SITE_ID` in GitHub Secrets. Supports multiple `queryscope-url:` lines, optional `queryscope-queries:` and `queryscope-prediction:`, and automatically falls back to `outside_edit` on HTTP `409 url_locked`.
 
 When a PR body includes:
 
@@ -44,9 +45,19 @@ When a PR body includes:
 queryscope-url: https://yourdomain.com/pricing
 queryscope-type: title
 queryscope-summary: Align title tag with top non-brand query
+queryscope-queries: pricing, enterprise plan
+queryscope-prediction: improved:0.65
 ```
 
 merging to `main` automatically logs the change to `POST /v2/sites/{site}/changes` with `auto_ping_indexnow: true` and an idempotency key tied to the PR number and merge SHA.
+
+## Contract Tests
+
+Verify all n8n JSON code nodes against live QueryScope v2 payload schemas:
+
+```bash
+node --test tests/contract.test.mjs
+```
 
 ## API & MCP Reference
 

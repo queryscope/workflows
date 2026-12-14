@@ -21,7 +21,7 @@
     {
       "parameters": {
         "method": "GET",
-        "url": "=https://api.queryscope.dev/v2/sites/{{ $env.QUERYSCOPE_SITE_ID }}/brief?window_days=28&limit=15",
+        "url": "=https://api.queryscope.dev/v2/sites/{{ $env.QUERYSCOPE_SITE_ID }}/brief?window_days=28&limit=15&compact=true&exclude_locked=true",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -41,7 +41,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const brief = $input.first().json.data ?? {};\nconst lockedUrls = new Set((brief.active_locks ?? []).map((l) => l.page_url));\nconst candidates = [\n  ...(brief.anomalies?.ctr_outliers ?? []),\n  ...(brief.anomalies?.decaying_pages ?? []),\n];\n\nconst picked = candidates.find((c) => {\n  const url = c.page_url ?? c.url;\n  return url && !lockedUrls.has(url);\n});\n\nif (!picked) {\n  return [];\n}\n\nreturn [{ json: { target_url: picked.page_url ?? picked.url, signal: picked } }];"
+        "jsCode": "const brief = $input.first().json.data ?? {};\nconst freeze = brief.freeze_signals ?? {};\nif (freeze.core_update_active || freeze.volatility_triggered) {\n  return [];\n}\n\nconst lockedUrls = new Set((brief.locks ?? []).map((l) => l.page_url));\nconst candidates = [\n  ...(brief.anomalies?.ctr_outliers ?? []),\n  ...(brief.anomalies?.decaying_pages ?? []),\n];\n\nconst picked = candidates.find((c) => {\n  const url = c.page_url ?? c.url;\n  const impressions = Number(c.impressions ?? c.current_impressions ?? c.previous_impressions ?? 0);\n  return Boolean(url) && c.locked !== true && !lockedUrls.has(url) && impressions >= 100;\n});\n\nif (!picked) {\n  return [];\n}\n\nreturn [{ json: { target_url: picked.page_url ?? picked.url, signal: picked } }];"
       },
       "id": "qs-loop-pick",
       "name": "Pick First Unlocked Anomaly",
@@ -52,7 +52,7 @@
     {
       "parameters": {
         "method": "GET",
-        "url": "=https://api.queryscope.dev/v2/sites/{{ $env.QUERYSCOPE_SITE_ID }}/page-dossier?url={{ encodeURIComponent($json.target_url) }}",
+        "url": "=https://api.queryscope.dev/v2/sites/{{ $env.QUERYSCOPE_SITE_ID }}/page-dossier?url={{ encodeURIComponent($json.target_url) }}&compact=true",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -72,6 +72,34 @@
     },
     {
       "parameters": {
+        "method": "GET",
+        "url": "={{ $('Pick First Unlocked Anomaly').first().json.target_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "qs-loop-html",
+      "name": "Fetch Live Page HTML",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const html = String($input.first().json.data ?? $input.first().json.body ?? '');\nconst dossier = $('Fetch Page Dossier').first().json.data ?? {};\nconst titleMatch = html.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i);\nconst descMatch = html.match(/<meta[^>]+name=[\"']description[\"'][^>]+content=[\"']([^\"']*)[\"']/i) || html.match(/<meta[^>]+content=[\"']([^\"']*)[\"'][^>]+name=[\"']description[\"']/i);\nconst h1Match = html.match(/<h1[^>]*>([\\s\\S]*?)<\\/h1>/i);\nconst textOnly = html\n  .replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')\n  .replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')\n  .replace(/<[^>]+>/g, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .slice(0, 4000);\n\nconst clean = (s) => (s ? s.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim() : null);\n\nreturn [{\n  json: {\n    target_url: $('Pick First Unlocked Anomaly').first().json.target_url,\n    dossier,\n    live_page: {\n      title: clean(titleMatch?.[1]),\n      meta_description: clean(descMatch?.[1]),\n      h1: clean(h1Match?.[1]),\n      body_excerpt: textOnly,\n    },\n  },\n}];"
+      },
+      "id": "qs-loop-extract",
+      "name": "Extract Live Page Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 0]
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "https://api.openai.com/v1/chat/completions",
         "sendHeaders": true,
@@ -85,14 +113,14 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'system', content: 'You are a technical SEO engineer. Propose ONE focused change (title, copy, schema, internal_links, or technical) based on this QueryScope page dossier. Output JSON with keys: change_type, summary, target_queries, proposed_edit, prediction_probability (0.5-0.75).' }, { role: 'user', content: JSON.stringify($json.data).slice(0, 12000) }], response_format: { type: 'json_object' } }) }}",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'system', content: 'You are a technical SEO engineer. Propose ONE focused change (title, copy, schema, internal_links, or technical) grounded in the QueryScope page dossier and the live page snapshot. Output strict JSON with keys: change_type, summary, target_queries, proposed_edit, prediction: { direction: \"improved\"|\"flat\"|\"declined\", probability: 0.5-0.75 }.' }, { role: 'user', content: JSON.stringify({ dossier: $json.dossier, live_page: $json.live_page }) }], response_format: { type: 'json_object' } }) }}",
         "options": {}
       },
       "id": "qs-loop-llm",
       "name": "Draft One Focused Fix (BYOK LLM)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [880, 0]
+      "position": [1320, 0]
     },
     {
       "parameters": {
@@ -100,14 +128,14 @@
         "url": "={{ $env.SLACK_WEBHOOK_URL }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ text: '*QueryScope Weekly SEO Draft*\\nURL: ' + $('Pick First Unlocked Anomaly').first().json.target_url + '\\n```' + ($json.choices?.[0]?.message?.content ?? '') + '```\\nAfter shipping this edit, log it to POST /v2/sites/' + $env.QUERYSCOPE_SITE_ID + '/changes to start the recrawl clock and settling lock.' }) }}",
+        "jsonBody": "={{ JSON.stringify({ text: '*QueryScope Weekly SEO Draft*\\nURL: ' + $('Pick First Unlocked Anomaly').first().json.target_url + '\\n```' + ($json.choices?.[0]?.message?.content ?? '') + '```\\nAfter shipping this edit, log it to POST /v2/sites/' + $env.QUERYSCOPE_SITE_ID + '/changes with an Idempotency-Key to start the recrawl clock and settling lock.' }) }}",
         "options": {}
       },
       "id": "qs-loop-notify",
       "name": "Send Draft for Approval",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1100, 0]
+      "position": [1540, 0]
     }
   ],
   "connections": {
@@ -145,6 +173,28 @@
       ]
     },
     "Fetch Page Dossier": {
+      "main": [
+        [
+          {
+            "node": "Fetch Live Page HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Live Page HTML": {
+      "main": [
+        [
+          {
+            "node": "Extract Live Page Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Live Page Context": {
       "main": [
         [
           {

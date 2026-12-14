@@ -28,15 +28,15 @@ Run one disciplined SEO experiment cycle backed by QueryScope's search warehouse
 1. List connected sites and pick the matching `site_id`:
    - MCP: `sites(action="list")`
    - REST: `GET /v2/sites`
-2. Pull the one-call brief:
-   - MCP: `search_data(site_id=SITE_ID, view="brief", window_days=28, limit=25)`
-   - REST: `GET /v2/sites/{SITE_ID}/brief?window_days=28&limit=25`
+2. Pull the one-call brief (use `compact=true` and `exclude_locked=true` to save context tokens and hide already-locked URLs):
+   - MCP: `search_data(site_id=SITE_ID, view="brief", window_days=28, limit=25, compact=true, exclude_locked=true)`
+   - REST: `GET /v2/sites/{SITE_ID}/brief?window_days=28&limit=25&compact=true&exclude_locked=true`
 
 From the brief, note:
-- **Google ranking update phase & data anomalies:** If a major Google core update is actively rolling out or a GSC logging anomaly overlaps the window, flag it before making high-risk edits.
-- **Active locks:** Every URL currently in `waiting_crawl` or `settling`. Exclude these from candidate selection.
+- **Freeze signals (`freeze_signals`):** If `core_update_active` or `volatility_triggered` is true, or `data_anomalies_count > 0`, pause high-risk edits and flag it first.
+- **Active locks (`locks_summary` / `locks`):** Every URL currently in `waiting_crawl` or `settling`. Exclude these from candidate selection.
 - **Placebo false-positive rate (FPR):** Note the site's calibrated noise floor.
-- **Candidate signals:** `decaying_pages`, `ctr_outliers`, `cannibalization`, `lost_queries`, `indexing` issues, and uncited `ai_prompts`.
+- **Candidate signals:** `decaying_pages`, `ctr_outliers`, `cannibalization`, `lost_queries`, `indexing_issues`, and `ai_citation_gaps`.
 
 ## Step 2: Select One High-Signal Unlocked URL
 
@@ -49,8 +49,8 @@ Pick the single highest-impact **unlocked** URL (or present the top 3 candidates
 ## Step 3: Pull the Page Dossier
 
 Before reading code or drafting any edit, fetch the full dossier for the chosen URL:
-- MCP: `search_data(site_id=SITE_ID, view="page_dossier", url=TARGET_URL)`
-- REST: `GET /v2/sites/{SITE_ID}/page-dossier?url={TARGET_URL}`
+- MCP: `search_data(site_id=SITE_ID, view="page_dossier", url=TARGET_URL, compact=true)`
+- REST: `GET /v2/sites/{SITE_ID}/page-dossier?url={TARGET_URL}&compact=true`
 
 Inspect:
 - 28-day vs 90-day clicks, impressions, CTR, and position trend

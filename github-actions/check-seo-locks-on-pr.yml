@@ -1,0 +1,77 @@
+# Copy this file to .github/workflows/queryscope-check-locks.yml in your site repo.
+#
+# Required repository secrets:
+#   QUERYSCOPE_API_KEY  - Scoped API key (read scope) from https://queryscope.dev/developers
+#   QUERYSCOPE_SITE_ID  - Your site ULID from GET /v2/sites
+#
+# Checks any `queryscope-url:` lines in the PR body against active QueryScope settling locks
+# BEFORE merge so edits do not accidentally contaminate running SEO experiments.
+# Add `queryscope-outside-edit: true` in the PR body to explicitly acknowledge a locked URL.
+
+name: Check QueryScope Settling Locks
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches: [main]
+
+jobs:
+  check-locks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check target URLs for active settling locks
+        env:
+          QUERYSCOPE_API_KEY: ${{ secrets.QUERYSCOPE_API_KEY }}
+          QUERYSCOPE_SITE_ID: ${{ secrets.QUERYSCOPE_SITE_ID }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          node -e '
+            const body = process.env.PR_BODY || "";
+            const urls = Array.from(body.matchAll(/^queryscope-url:\s*(.+)$/gim))
+              .map((m) => m[1].trim())
+              .filter(Boolean);
+
+            if (urls.length === 0) {
+              console.log("No queryscope-url lines found; lock check skipped.");
+              process.exit(0);
+            }
+
+            const allowOutsideEdit = /^queryscope-outside-edit:\s*true$/im.test(body);
+            const siteId = encodeURIComponent(process.env.QUERYSCOPE_SITE_ID);
+
+            (async () => {
+              const conflicts = [];
+              for (const pageUrl of urls) {
+                const res = await fetch(
+                  `https://api.queryscope.dev/v2/sites/${siteId}/locks?page_url=${encodeURIComponent(pageUrl)}`,
+                  { headers: { "Authorization": `Bearer ${process.env.QUERYSCOPE_API_KEY}` } }
+                );
+                if (!res.ok) {
+                  console.error(`QueryScope lock check failed (${res.status}):`, await res.text());
+                  process.exit(1);
+                }
+                const json = await res.json();
+                const active = Array.isArray(json.data) ? json.data : [];
+                if (active.length > 0) {
+                  conflicts.push({ pageUrl, lock: active[0] });
+                }
+              }
+
+              if (conflicts.length === 0) {
+                console.log(`All ${urls.length} target URL(s) are unlocked.`);
+                process.exit(0);
+              }
+
+              for (const c of conflicts) {
+                console.log(`LOCKED: ${c.pageUrl} (change ${c.lock.id ?? c.lock.change_id}, status=${c.lock.status}, lock_until=${c.lock.lock_until ?? "pending recrawl"})`);
+              }
+
+              if (allowOutsideEdit) {
+                console.log("queryscope-outside-edit: true acknowledged; merge will record outside_edit.");
+                process.exit(0);
+              }
+
+              console.error("Blocked: one or more target URLs have active settling locks. Wait until lock_until or add `queryscope-outside-edit: true` to the PR body.");
+              process.exit(1);
+            })();
+          '

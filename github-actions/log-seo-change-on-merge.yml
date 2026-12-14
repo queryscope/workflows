@@ -5,12 +5,16 @@
 #   QUERYSCOPE_SITE_ID  - Your site ULID from GET /v2/sites
 #
 # How to trigger:
-#   Add these lines anywhere in a PR description before merging to main:
+#   Add one or more queryscope-url lines in a PR description before merging to main:
 #     queryscope-url: https://yourdomain.com/path
 #     queryscope-type: title
 #     queryscope-summary: Short description of the SEO change
+#     queryscope-queries: query one, query two
+#     queryscope-prediction: improved:0.65
 #
 # Valid queryscope-type values: title, copy, schema, internal_links, new_page, technical, custom
+# If a URL already has an active settling lock (HTTP 409), this workflow records an outside_edit
+# on the active experiment instead of failing CI.
 
 name: Log SEO Change to QueryScope
 
@@ -24,7 +28,7 @@ jobs:
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
-      - name: Parse PR body and log change
+      - name: Parse PR body and log change(s)
         env:
           QUERYSCOPE_API_KEY: ${{ secrets.QUERYSCOPE_API_KEY }}
           QUERYSCOPE_SITE_ID: ${{ secrets.QUERYSCOPE_SITE_ID }}
@@ -35,48 +39,102 @@ jobs:
         run: |
           node -e '
             const body = process.env.PR_BODY || "";
-            const match = (key) => {
+            const matchOne = (key) => {
               const m = body.match(new RegExp(`^${key}:\\s*(.+)$`, "im"));
               return m ? m[1].trim() : "";
             };
+            const urls = Array.from(body.matchAll(/^queryscope-url:\s*(.+)$/gim))
+              .map((m) => m[1].trim())
+              .filter(Boolean);
 
-            const pageUrl = match("queryscope-url");
-            if (!pageUrl) {
+            if (urls.length === 0) {
               console.log("No queryscope-url line in PR body; skipping.");
               process.exit(0);
             }
 
             const validTypes = new Set(["title", "copy", "schema", "internal_links", "new_page", "technical", "custom"]);
-            const rawType = match("queryscope-type") || "copy";
+            const rawType = matchOne("queryscope-type") || "copy";
             const changeType = validTypes.has(rawType) ? rawType : "custom";
-            const summary = (match("queryscope-summary") || process.env.PR_TITLE || "Merged SEO PR").slice(0, 500);
+            const summary = (matchOne("queryscope-summary") || process.env.PR_TITLE || "Merged SEO PR").slice(0, 500);
+            const targetQueries = (matchOne("queryscope-queries") || "")
+              .split(",")
+              .map((q) => q.trim())
+              .filter(Boolean)
+              .slice(0, 25);
 
-            const payload = {
-              page_url: pageUrl,
-              change_type: changeType,
-              summary,
-              auto_ping_indexnow: true,
-              metadata: {
-                pr_number: Number(process.env.PR_NUMBER),
-                commit_sha: process.env.MERGE_SHA,
-              },
+            let prediction;
+            const predRaw = matchOne("queryscope-prediction");
+            const predMatch = predRaw.match(/^(improved|declined|flat)\s*:\s*([0-9.]+)$/i);
+            if (predMatch) {
+              const prob = Math.max(0, Math.min(1, Number(predMatch[2])));
+              if (Number.isFinite(prob)) {
+                prediction = { direction: predMatch[1].toLowerCase(), probability: prob };
+              }
+            }
+
+            const siteId = encodeURIComponent(process.env.QUERYSCOPE_SITE_ID);
+            const headersBase = {
+              "Authorization": `Bearer ${process.env.QUERYSCOPE_API_KEY}`,
+              "Content-Type": "application/json",
             };
 
             (async () => {
-              const res = await fetch(`https://api.queryscope.dev/v2/sites/${encodeURIComponent(process.env.QUERYSCOPE_SITE_ID)}/changes`, {
-                method: "POST",
-                headers: {
-                  "Authorization": `Bearer ${process.env.QUERYSCOPE_API_KEY}`,
-                  "Content-Type": "application/json",
-                  "Idempotency-Key": `gh-pr-${process.env.PR_NUMBER}-${process.env.MERGE_SHA}`,
-                },
-                body: JSON.stringify(payload),
-              });
-              const text = await res.text();
-              if (!res.ok) {
-                console.error(`QueryScope API error (${res.status}):`, text);
-                process.exit(1);
+              for (let i = 0; i < urls.length; i++) {
+                const pageUrl = urls[i];
+                const payload = {
+                  page_url: pageUrl,
+                  change_type: changeType,
+                  summary,
+                  auto_ping_indexnow: true,
+                  ...(targetQueries.length > 0 ? { target_queries: targetQueries } : {}),
+                  ...(prediction ? { prediction } : {}),
+                  metadata: {
+                    pr_number: Number(process.env.PR_NUMBER),
+                    commit_sha: process.env.MERGE_SHA,
+                  },
+                };
+
+                const res = await fetch(`https://api.queryscope.dev/v2/sites/${siteId}/changes`, {
+                  method: "POST",
+                  headers: {
+                    ...headersBase,
+                    "Idempotency-Key": `gh-pr-${process.env.PR_NUMBER}-${process.env.MERGE_SHA}-${i}`,
+                  },
+                  body: JSON.stringify(payload),
+                });
+                const text = await res.text();
+
+                if (res.status === 409) {
+                  let errBody = {};
+                  try { errBody = JSON.parse(text); } catch {}
+                  const activeId = errBody.active_change_id;
+                  if (activeId) {
+                    const patchRes = await fetch(`https://api.queryscope.dev/v2/sites/${siteId}/changes/${encodeURIComponent(activeId)}`, {
+                      method: "PATCH",
+                      headers: {
+                        ...headersBase,
+                        "Idempotency-Key": `gh-pr-${process.env.PR_NUMBER}-${process.env.MERGE_SHA}-outside-${i}`,
+                      },
+                      body: JSON.stringify({
+                        action: "outside_edit",
+                        note: `PR #${process.env.PR_NUMBER}: ${summary}`.slice(0, 500),
+                      }),
+                    });
+                    const patchText = await patchRes.text();
+                    if (!patchRes.ok) {
+                      console.error(`Failed to record outside_edit (${patchRes.status}):`, patchText);
+                      process.exit(1);
+                    }
+                    console.log(`URL locked; recorded outside_edit on ${activeId}:`, patchText);
+                    continue;
+                  }
+                }
+
+                if (!res.ok) {
+                  console.error(`QueryScope API error (${res.status}) for ${pageUrl}:`, text);
+                  process.exit(1);
+                }
+                console.log(`Logged SEO change for ${pageUrl}:`, text);
               }
-              console.log("Logged SEO change to QueryScope:", text);
             })();
           '

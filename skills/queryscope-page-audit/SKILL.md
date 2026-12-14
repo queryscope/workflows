@@ -48,4 +48,4 @@ Return a short, structured audit:
 1. **Status & Lock:** Indexed/not indexed, canonical check, and whether a settling lock is active.
 2. **Numbers (28d vs 90d):** Clicks, impressions, CTR, average position from page-level data.
 3. **Root Cause:** Exact mismatch between what Google shows the page for (queries, SERP, AI Overview/citations) and what the page currently says or signals technically.
-4. **Single Recommended Action:** One concrete `change_type` (`title`, `copy`, `schema`, `internal_links`, `technical`, or `do nothing` if volume is too thin or the page is locked).
+4. **Single Recommended Action:** One concrete `change_type` (`title`, `copy`, `schema`, `internal_links`, `new_page`, `technical`, `custom`, or `do nothing` if volume is too thin or the page is locked).
