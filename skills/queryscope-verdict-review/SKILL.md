@@ -28,7 +28,7 @@ For each change in `status="ready"`:
 - REST: `GET /v2/sites/{SITE_ID}/changes/{CHANGE_ID}`
 
 Read every field carefully:
-- `verdict` and `confidence` (note: `unreadable` means the signal was below the site's noise floor or volume was too thin to call; treat it honestly as inconclusive, never spin it as a win)
+- `verdict`, `confidence`, and `reason`: `unreadable` is an honest outcome, never spin it as a win. Check `reason` to distinguish `insufficient_signal` / `unstable_baseline` (volume too thin or noisy), `google_core_update_overlap` (`confounded_by_google_update: true`, see `google_updates_overlap`), and `unread_release` (no Googlebot recrawl within 56 days).
 - `seen_on` vs `changed_at` (how long Google took to recrawl)
 - Rest-of-site click DiD control and rank-band control figures
 - `outside_edits` (whether unrelated edits contaminated the window)

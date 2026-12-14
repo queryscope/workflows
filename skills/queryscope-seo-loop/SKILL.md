@@ -33,7 +33,8 @@ Run one disciplined SEO experiment cycle backed by QueryScope's search warehouse
    - REST: `GET /v2/sites/{SITE_ID}/brief?window_days=28&limit=25&compact=true&exclude_locked=true`
 
 From the brief, note:
-- **Freeze signals (`freeze_signals`):** If `core_update_active` or `volatility_triggered` is true, or `data_anomalies_count > 0`, pause high-risk edits and flag it first.
+- **Data freshness (`data_freshness`):** Check `stale_hours` and `cursors`. If `stale_hours > 48` or `cursors.gsc_pages.status === "error"`, stop and flag the sync issue instead of acting on stale telemetry.
+- **Freeze signals (`freeze_signals`):** If `recommended_freeze` is true (`core_update_active` in `rolling_out`/`settling`, `spam_update_active`, or `volatility_triggered`), or `data_anomalies_count > 0`, pause high-risk edits and flag it first.
 - **Active locks (`locks_summary` / `locks`):** Every URL currently in `waiting_crawl` or `settling`. Exclude these from candidate selection.
 - **Placebo false-positive rate (FPR):** Note the site's calibrated noise floor.
 - **Candidate signals:** `decaying_pages`, `ctr_outliers`, `cannibalization`, `lost_queries`, `indexing_issues`, and `ai_citation_gaps`.
@@ -68,9 +69,11 @@ Optional: if you need live SERP/AIO context and the workspace has BYOK DataForSE
 - Avoid bundling unrelated edits on the same URL so the causal reading stays clean.
 - Show the exact diff and rationale, and get user confirmation before deploying or publishing (unless the user explicitly asked for autonomous execution).
 
-## Step 5: Log the Change to Start the Recrawl Clock and Settling Lock
+## Step 5: Verify Live and Log the Change to Start the Recrawl Clock
 
-Right after the change is live (or merged to production), log it in QueryScope:
+Right after the change is deployed to production:
+1. **Verify the live URL** before logging: confirm HTTP `200`, the updated title/markup renders, the canonical tag matches `TARGET_URL`, and no accidental `noindex` was introduced. If verification fails, roll back instead of logging.
+2. Log the change in QueryScope:
 - MCP:
   ```json
   changes(
