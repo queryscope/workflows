@@ -66,12 +66,25 @@ Inspect:
 
 Optional: if you need live SERP/AIO context and the workspace has BYOK DataForSEO configured, check stored history first (`external_search(action="serp_history", ...)`) before spending a live call (`external_search(action="serp_read", ...)`). If BYOK is not configured, follow the `recovery_hint` and skip it cleanly.
 
-## Step 4: Inspect the Live Page / Source and Make One Focused Edit
+## Step 4: Inspect the Live Page / Source and Run the 2-Stage Fact-Locked Draft
 
-- Read the actual source file (in the repo) or live page (in the CMS) for `TARGET_URL`.
-- Pick **one clear change type**: `title`, `copy`, `schema`, `internal_links`, `new_page`, `technical`, or `custom`.
-- Avoid bundling unrelated edits on the same URL so the causal reading stays clean.
-- Show the exact diff and rationale, and get user confirmation before deploying or publishing (unless the user explicitly asked for autonomous execution).
+Do not jump straight from raw telemetry into editing copy. Split planning from writing so facts stay grounded and voice stays human:
+
+1. **Stage 1 (Fact-Locked Plan, before writing prose):**
+   - Read the actual source file (in the repo) or live page (in the CMS) for `TARGET_URL`.
+   - Pick **one clear change type**: `title`, `copy`, `schema`, `internal_links`, `new_page`, `technical`, or `custom`.
+   - Classify the page genre (`ctr_title_meta`, `alternative_comparison`, `how_to_guide`, `glossary_reference`, `editorial_refresh`, or `internal_link_edit`).
+   - Lock the exact facts verified in the repo, live page, or dossier (`verified_facts_to_use`), list anything you must not guess (`forbidden_claims`), and note any existing caveats/disclaimers to keep intact (`preserve_verbatim`).
+2. **Stage 2 (Genre-Matched Realization):**
+   - Pull 1-2 short section examples from the site's best existing human-written pages in the **same genre** (do not anchor long-form guides or comparisons with transactional emails or generic templates).
+   - Draft the smallest, sharpest edit from the Stage 1 plan. Avoid bold feature-colon-benefit list triplets (`**Label:** ...`), em/en dashes, and textbook filler intros.
+   - For net-new structured pages (e.g. Markdown with YAML frontmatter or CMS/code data arrays), separate clean prose fields from file serialization so dates (`published` / `checked`) and syntax never break.
+3. **4-Gate Binary Self-Check (before showing the diff):**
+   - `fact_grounded`: zero invented numbers, prices, URLs, or rival specs?
+   - `voice_human`: matches the site's human genre voice with zero AI cliches or spec-sheet triplets?
+   - `scope_exact`: one change type on the exact unlocked `TARGET_URL`, no deleted disclaimers, no truncated text?
+   - `format_clean`: valid markup/escaping and zero accidental `noindex`?
+4. Show the exact diff and rationale, and get user confirmation before deploying or publishing (unless the user explicitly asked for autonomous execution).
 
 ## Step 5: Verify Live and Log the Change to Start the Recrawl Clock
 

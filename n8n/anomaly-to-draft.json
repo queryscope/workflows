@@ -113,11 +113,11 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'system', content: 'You are a technical SEO engineer. Propose ONE focused change (title, copy, schema, internal_links, or technical) grounded in the QueryScope page dossier and the live page snapshot. Output strict JSON with keys: change_type, summary, target_queries, proposed_edit, prediction: { direction: \"improved\"|\"flat\"|\"declined\", probability: 0.5-0.75 }.' }, { role: 'user', content: JSON.stringify({ dossier: $json.dossier, live_page: $json.live_page }) }], response_format: { type: 'json_object' } }) }}",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'system', content: 'You are Stage 1 (Fact-Locked Document Planner) for an SEO edit loop. Do NOT draft copy yet. Classify the page genre (ctr_title_meta | alternative_comparison | how_to_guide | glossary_reference | editorial_refresh) and output strict JSON locking ONLY facts verbatim in the QueryScope dossier or live page snapshot: { \"genre\": \"...\", \"change_type\": \"title|copy|schema|internal_links|technical\", \"target_queries\": [\"...\"], \"verified_facts_to_use\": [\"...\"], \"forbidden_claims\": [\"...\"], \"preserve_verbatim\": [\"any existing disclaimers or concrete facts to keep\"], \"edit_plan\": \"1-2 concrete sentences\", \"prediction\": { \"direction\": \"improved|flat|declined\", \"probability\": 0.55 } }. Cap probability <= 0.70 (<= 0.55 if no placebo baseline).' }, { role: 'user', content: JSON.stringify({ dossier: $json.dossier, live_page: $json.live_page }) }], response_format: { type: 'json_object' } }) }}",
         "options": {}
       },
-      "id": "qs-loop-llm",
-      "name": "Draft One Focused Fix (BYOK LLM)",
+      "id": "qs-loop-plan",
+      "name": "Stage 1: Plan Fact-Locked Brief (BYOK LLM)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [1320, 0]
@@ -125,17 +125,51 @@
     {
       "parameters": {
         "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENAI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'system', content: 'You are Stage 2 (Genre-Matched Surface Realizer). Draft ONE focused edit strictly from the Stage 1 Fact-Locked Brief. Rules: use ONLY facts in verified_facts_to_use, never invent numbers or URLs, preserve every line in preserve_verbatim, use zero em/en dashes, zero AI cliches (game-changer, seamless, delve, leverage, unlock), and zero bold feature-colon-benefit triplets (**Label:** ...). Output strict JSON with keys: change_type, summary, target_queries, proposed_edit, prediction: { direction, probability }.' }, { role: 'user', content: JSON.stringify({ target_url: $('Extract Live Page Context').first().json.target_url, current_title: $('Extract Live Page Context').first().json.live_page.title, current_meta: $('Extract Live Page Context').first().json.live_page.meta_description, stage1_plan: $json.choices?.[0]?.message?.content ?? '{}' }) }], response_format: { type: 'json_object' } }) }}",
+        "options": {}
+      },
+      "id": "qs-loop-llm",
+      "name": "Stage 2: Realize Draft from Plan (BYOK LLM)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = String($input.first().json.choices?.[0]?.message?.content ?? '').trim();\nconst targetUrl = $('Pick First Unlocked Anomaly').first().json.target_url;\nconst siteId = $env.QUERYSCOPE_SITE_ID ?? 'SITE_ID';\n\nconst warnings = [];\nlet parsed = null;\ntry {\n  parsed = JSON.parse(raw);\n} catch {\n  warnings.push('Invalid JSON returned by Stage 2 realizer');\n}\n\nconst textToCheck = parsed ? `${parsed.summary ?? ''}\\n${typeof parsed.proposed_edit === 'string' ? parsed.proposed_edit : JSON.stringify(parsed.proposed_edit ?? '')}` : raw;\n\nif (/[\\u2014\\u2013]/.test(textToCheck)) {\n  warnings.push('Contains em/en dash (replace with colon, comma, or hyphen)');\n}\n\nconst clicheRe = /\\b(?:game-changer|revolutionary|seamless(?:ly)?|delve(?:s|d|ing)?|leverag(?:e|es|ed|ing)|unlock the power|supercharge|cutting-edge|effortless(?:ly)?)\\b/i;\nif (clicheRe.test(textToCheck)) {\n  warnings.push('Contains banned AI cliche');\n}\n\nconst boldColonCount = (textToCheck.match(/(?:^|\\n)\\s*(?:[-*]|\\d+\\.)\\s+\\*\\*[^*\\n]{2,45}\\*\\*\\s*:/g) || []).length;\nif (boldColonCount >= 2) {\n  warnings.push(`Contains ${boldColonCount} bold feature-colon-benefit triplets (**Label:** ...)`);\n}\n\nif (parsed && (!parsed.prediction || typeof parsed.prediction.probability !== 'number')) {\n  warnings.push('Missing calibrated prediction.probability');\n}\n\nconst lintLine = warnings.length === 0\n  ? 'QA Lint: PASS (0 prose/format flags)'\n  : 'QA Lint: REVIEW NEEDED\\n' + warnings.map((w) => '- ' + w).join('\\n');\n\nreturn [{\n  json: {\n    target_url: targetUrl,\n    lint_passed: warnings.length === 0,\n    lint_warnings: warnings,\n    draft: parsed,\n    text: `*QueryScope Weekly SEO Draft (2-Stage Fact-Locked)*\\nURL: ${targetUrl}\\n${lintLine}\\n\\`\\`\\`\\n${raw}\\n\\`\\`\\`\\nAfter shipping this edit, log it to POST /v2/sites/${siteId}/changes with an Idempotency-Key to start the recrawl clock and settling lock.`,\n  },\n}];"
+      },
+      "id": "qs-loop-lint",
+      "name": "Lint Draft & Format Slack",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1760, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
         "url": "={{ $env.SLACK_WEBHOOK_URL }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ text: '*QueryScope Weekly SEO Draft*\\nURL: ' + $('Pick First Unlocked Anomaly').first().json.target_url + '\\n```' + ($json.choices?.[0]?.message?.content ?? '') + '```\\nAfter shipping this edit, log it to POST /v2/sites/' + $env.QUERYSCOPE_SITE_ID + '/changes with an Idempotency-Key to start the recrawl clock and settling lock.' }) }}",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text }) }}",
         "options": {}
       },
       "id": "qs-loop-notify",
       "name": "Send Draft for Approval",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1540, 0]
+      "position": [1980, 0]
     }
   ],
   "connections": {
@@ -198,14 +232,36 @@
       "main": [
         [
           {
-            "node": "Draft One Focused Fix (BYOK LLM)",
+            "node": "Stage 1: Plan Fact-Locked Brief (BYOK LLM)",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Draft One Focused Fix (BYOK LLM)": {
+    "Stage 1: Plan Fact-Locked Brief (BYOK LLM)": {
+      "main": [
+        [
+          {
+            "node": "Stage 2: Realize Draft from Plan (BYOK LLM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stage 2: Realize Draft from Plan (BYOK LLM)": {
+      "main": [
+        [
+          {
+            "node": "Lint Draft & Format Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lint Draft & Format Slack": {
       "main": [
         [
           {

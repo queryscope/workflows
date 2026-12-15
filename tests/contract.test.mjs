@@ -338,3 +338,70 @@ test('verdict-webhook-report formats experiment.settled cohort verdicts with DiD
   assert.match(out[0].json.text, /p=0\.0120/);
   assert.match(out[0].json.text, /Ready to promote to control/);
 });
+
+test('anomaly-to-draft uses 2-stage fact-locked planning + realization and deterministic prose lint catches AI tells', () => {
+  const wf = loadN8nWorkflow('n8n/anomaly-to-draft.json');
+  const planNode = wf.nodes.find((n) => n.id === 'qs-loop-plan');
+  const realizeNode = wf.nodes.find((n) => n.id === 'qs-loop-llm');
+  const lintNode = wf.nodes.find((n) => n.id === 'qs-loop-lint');
+  assert.ok(planNode, 'Stage 1 planner node qs-loop-plan must exist');
+  assert.ok(realizeNode, 'Stage 2 realizer node qs-loop-llm must exist');
+  assert.ok(lintNode, 'Deterministic lint node qs-loop-lint must exist');
+
+  // Clean draft passes QA lint
+  const cleanOut = runN8nCodeNode(wf, 'qs-loop-lint', {
+    inputItem: {
+      json: {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                change_type: 'title',
+                summary: 'Tighten title for static Astro form query',
+                target_queries: ['astro static contact form'],
+                proposed_edit: 'Astro Static Contact Form: Zero Server or Adapter',
+                prediction: { direction: 'improved', probability: 0.6 },
+              }),
+            },
+          },
+        ],
+      },
+    },
+    env: { QUERYSCOPE_SITE_ID: '01site123' },
+    namedInputs: {
+      'Pick First Unlocked Anomaly': { json: { target_url: 'https://example.com/guides/astro' } },
+    },
+  });
+  assert.equal(cleanOut.length, 1);
+  assert.equal(cleanOut[0].json.lint_passed, true);
+  assert.match(cleanOut[0].json.text, /QA Lint: PASS/);
+
+  // Draft with em dash, AI cliche, and bold-colon triplets is flagged
+  const badOut = runN8nCodeNode(wf, 'qs-loop-lint', {
+    inputItem: {
+      json: {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                change_type: 'copy',
+                summary: 'Seamless upgrade \u2014 game-changer',
+                target_queries: ['astro form'],
+                proposed_edit: '- **Fast setup**: Quick.\n- **Easy scaling**: Simple.',
+                prediction: { direction: 'improved', probability: 0.6 },
+              }),
+            },
+          },
+        ],
+      },
+    },
+    env: { QUERYSCOPE_SITE_ID: '01site123' },
+    namedInputs: {
+      'Pick First Unlocked Anomaly': { json: { target_url: 'https://example.com/guides/astro' } },
+    },
+  });
+  assert.equal(badOut.length, 1);
+  assert.equal(badOut[0].json.lint_passed, false);
+  assert.equal(badOut[0].json.lint_warnings.length, 3);
+  assert.match(badOut[0].json.text, /QA Lint: REVIEW NEEDED/);
+});

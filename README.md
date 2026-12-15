@@ -21,7 +21,7 @@ npx skills add queryscope/workflows
 *(Or copy `skills/*` into `.claude/skills/` or `.agents/skills/`.)*
 
 Included skills:
-- `skills/queryscope-seo-loop/`: pulls `/brief`, skips locked URLs, reads `/page-dossier`, applies one focused edit, and logs `POST /changes` with an ex-ante prediction and `Idempotency-Key`.
+- `skills/queryscope-seo-loop/`: pulls `/brief`, skips locked URLs, reads `/page-dossier`, runs a 2-stage fact-locked plan -> genre-matched realization with a 4-gate binary self-check, and logs `POST /changes` with an ex-ante prediction and `Idempotency-Key`.
 - `skills/queryscope-split-test/`: runs `dry_run=true` preflight MDE and outlier-skew checks, locks up to 250 `variant_urls` + 250 `control_urls` (holdouts) atomically via `POST /experiments`, and reads pooled cohort DiD verdicts with URL-level permutation p-values (for high-volume templates >= 50 URLs and >= 2,000 clicks/28d).
 - `skills/queryscope-page-audit/`: deep-dives one URL using `/page-dossier`, URL inspection, cannibalization check, and optional BYOK SERP history.
 - `skills/queryscope-verdict-review/`: reads settled single-URL and multi-URL experiment DiD verdicts, compares against the site's weekly placebo false-positive rate, and closes reviewed changes/experiments.
@@ -34,7 +34,7 @@ Import any `.json` file from `n8n/` directly into your n8n canvas and set the en
 |---|---|---|
 | `n8n/daily-brief-slack.json` | Weekday 07:00 digest of clicks, impressions, active locks, anomalies, and indexing issues. | `QUERYSCOPE_API_KEY`, `QUERYSCOPE_SITE_ID`, `SLACK_WEBHOOK_URL` |
 | `n8n/verdict-webhook-report.json` | Receives QueryScope Standard Webhooks, verifies the `v1` HMAC-SHA256 signature and 5-minute replay window, and posts to Slack. | `QUERYSCOPE_WEBHOOK_SECRET`, `SLACK_WEBHOOK_URL` |
-| `n8n/anomaly-to-draft.json` | Weekly loop: pulls `/brief`, picks the first unlocked anomaly, fetches `/page-dossier`, drafts one focused fix with your own LLM key, and posts it for approval. | `QUERYSCOPE_API_KEY`, `QUERYSCOPE_SITE_ID`, `OPENAI_API_KEY`, `SLACK_WEBHOOK_URL` |
+| `n8n/anomaly-to-draft.json` | Weekly 2-stage loop: pulls `/brief`, picks the first unlocked anomaly, fetches `/page-dossier`, runs a Stage 1 fact-locked brief + Stage 2 genre-matched draft with your own LLM key, runs a $0 prose/safety lint, and posts it to Slack for approval. | `QUERYSCOPE_API_KEY`, `QUERYSCOPE_SITE_ID`, `OPENAI_API_KEY`, `SLACK_WEBHOOK_URL` |
 
 ## 3. GitHub Actions
 
